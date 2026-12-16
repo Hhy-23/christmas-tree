@@ -266,7 +266,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
         window.updateTextConfig=()=> { const k=document.getElementById('font-select').value, l1=document.getElementById('input-line1').value, l2=document.getElementById('input-line2').value, s=document.getElementById('slider-fontsize').value, c=document.getElementById('color-picker').value; localStorage.setItem('v16_text_config',JSON.stringify({fontKey:k,line1:l1,line2:l2,size:s,color:c})); applyTextConfig(k,l1,l2,s,c); };
         function applyTextConfig(k,l1,l2,s,c) { const st=FONT_STYLES[k]||FONT_STYLES['style1']; const t1=document.getElementById('display-line1'), t2=document.getElementById('display-line2'), ct=document.getElementById('title-container'); ct.style.fontFamily=st.font; t1.innerText=l1; t2.innerText=l2; t1.style.letterSpacing=st.spacing; t2.style.letterSpacing=st.spacing; t1.style.textShadow=st.shadow; t2.style.textShadow=st.shadow; t1.style.textTransform=st.transform; t2.style.textTransform=st.transform; t1.style.color=c; t2.style.color=c; const fk=(window.IS_MOBILE)?0.34:0.48; t1.style.fontSize=(fk*s)+"px"; t2.style.fontSize=(fk*s)+"px"; }
         
-        let musicSourceAvailable=false, musicReady=false, musicWanted=false, musicSourceToken=0, musicObjectUrl=null;
+        let musicSourceAvailable=false, musicReady=false, musicWanted=false, musicSourceToken=0, musicObjectUrl=null, musicGestureArmed=true;
 
         function updatePlayBtnUI() {
             const btn=document.getElementById('play-btn');
@@ -282,6 +282,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
                 await bgmAudio.play();
                 if(token!==musicSourceToken) return false;
                 isMusicPlaying=true;
+                musicGestureArmed=false;
                 updatePlayBtnUI();
                 return true;
             } catch(e) {
@@ -298,6 +299,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
             if(!musicSourceAvailable) return alert("请先上传音乐");
             if(isMusicPlaying) {
                 musicWanted=false;
+                musicGestureArmed=false;
                 bgmAudio.pause();
                 isMusicPlaying=false;
             } else if(musicWanted && !musicReady) {
@@ -800,8 +802,8 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
             bind('mb-settings', () => { if (window.__sheet) window.__sheet(!window.__sheetOpen); });
 
             const unlock = (e) => {
-                document.removeEventListener('pointerdown', unlock);
                 if (e?.target?.closest && e.target.closest('#play-btn')) return;
+                if (!musicGestureArmed) return;
                 if (bgmAudio && musicSourceAvailable && !isMusicPlaying && !musicWanted) {
                     musicWanted = true;
                     if (musicReady) attemptMusicPlay();
