@@ -187,7 +187,7 @@
             <button class="mbtn" id="mb-tree"><b>🎄</b><span>聚合</span></button>
             <button class="mbtn" id="mb-scatter"><b>✨</b><span>散开</span></button>
             <button class="mbtn" id="mb-grab"><b>🖼</b><span>抓图</span></button>
-            <button class="mbtn" id="mb-cam"><b>📷</b><span>镜头</span></button>
+            <button class="mbtn" id="mb-cam"><b>📷</b><span>手势</span></button>
             <button class="mbtn" id="mb-settings"><b>⚙</b><span>设置</span></button>
         </div><script type="module">import * as THREE from 'three';
         import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -252,7 +252,8 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
                 if(ps?.length>0){ photoMeshGroup.clear(); particleSystem=particleSystem.filter(p=>p.type!=='PHOTO'); ps.forEach(i=>createPhotoTexture(i.data, i.id)); } 
             } catch(e){console.warn(e);}
             
-            initMediaPipe(); 
+            if (IS_MOBILE) setCamState('idle');
+            else initMediaPipe();
             initDraggableTitle();
             
             setMode('TREE');
@@ -565,23 +566,65 @@ window.addEventListener('keydown', (e) => {
         window.applyParticleSettings=()=>{const ph=particleSystem.filter(p=>p.type==='PHOTO');const tr=[];mainGroup.children.forEach(c=>{if(c!==photoMeshGroup)tr.push(c)});tr.forEach(c=>mainGroup.remove(c));particleSystem=[...ph];CONFIG.particles.count=parseInt(document.getElementById('slider-tree').value);CONFIG.particles.dustCount=parseInt(document.getElementById('slider-dust').value);createParticles();createDust();createSnow();};
 
         // ---------- 摄像头 / 手势：带可见状态与重试 ----------
-        let CAM_STATE = 'idle', camStream = null, camStarting = false;
+        const IN_APP_BROWSER = /MicroMessenger/i.test(navigator.userAgent || '');
+        let CAM_STATE = 'idle', CAM_DETAIL = '', camStream = null, camStarting = false;
+        let HAND_STATE = 'idle', handInitPromise = null, predictLoopRunning = false, camRetryTimer = null;
+        window.HAND_STATE = HAND_STATE;
 
         function camHint() {
             switch (CAM_STATE) {
-                case 'live': return STATE.hand.detected ? ' · 手势识别中' : ' · 等待手势（20-30cm）';
+                case 'live':
+                    if (HAND_STATE === 'loading') return ' · 手势模型加载中…';
+                    if (HAND_STATE === 'error') return ' · 手势加载失败：点重试';
+                    if (HAND_STATE !== 'ready') return ' · 手势准备中…';
+                    return STATE.hand.detected ? ' · 手势识别中' : ' · 等待手势（20-30cm）';
                 case 'requesting': return ' · 摄像头连接中…';
-                case 'denied': return ' · 摄像头权限被拒：点『重试』';
+                case 'denied': return IN_APP_BROWSER ? ' · 请用手机浏览器打开本页' : ' · 摄像头权限被拒：点『重试』允许';
                 case 'busy': return ' · 摄像头被其他页面占用：关掉后用『重试』';
-                case 'no-device': return ' · 没找到摄像头';
+                case 'no-device': return IN_APP_BROWSER ? ' · 请用手机浏览器打开本页' : ' · 没找到摄像头';
                 case 'ended': return ' · 摄像头已断开：点『重试』';
                 case 'error': return ' · 摄像头异常：点『重试』';
-                default: return '';
+                default: return (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) ? ' · 点底部『手势』开启互动' : '';
             }
+        }
+
+        function updateCamRetryButton() {
+            const btn = document.getElementById('cam-retry');
+            if (!btn) return;
+            btn.classList.toggle('show', (CAM_STATE !== 'live' && CAM_STATE !== 'requesting') || HAND_STATE === 'error');
+            btn.innerText = CAM_STATE === 'idle' ? '开启手势' : '重试';
+        }
+
+        function updateMobileHandButton() {
+            const label = document.querySelector('#mb-cam span');
+            if (!label) return;
+            const retryStates = ['denied', 'busy', 'no-device', 'error', 'ended'];
+            if (HAND_STATE === 'loading' || CAM_STATE === 'requesting') label.innerText = '加载中';
+            else if (HAND_STATE === 'error' || retryStates.includes(CAM_STATE)) label.innerText = '重试';
+            else if (CAM_STATE === 'live' && HAND_STATE === 'ready') label.innerText = '镜头';
+            else label.innerText = '手势';
+        }
+
+        function applyCamMessage() {
+            const msg = document.getElementById('cam-msg');
+            if (!msg) return;
+            const names = { idle: '摄像头未启动', requesting: '摄像头连接中…', live: '摄像头已连接', denied: '权限被拒',
+                            busy: '被其他页面占用', 'no-device': '未找到摄像头', ended: '摄像头已断开', error: '摄像头异常' };
+            let text;
+            if (CAM_STATE === 'live') {
+                if (HAND_STATE === 'loading') text = '手势加载中…';
+                else if (HAND_STATE === 'error') text = '手势加载失败';
+                else if (HAND_STATE === 'ready') text = '手势已就绪';
+                else text = '摄像头已连接';
+            } else {
+                text = CAM_DETAIL ? ((names[CAM_STATE] || CAM_STATE) + '：' + CAM_DETAIL) : (names[CAM_STATE] || CAM_STATE);
+            }
+            msg.innerText = text;
         }
 
         function setCamState(state, detail) {
             CAM_STATE = state;
+            CAM_DETAIL = detail || '';
             window.CAM_STATE = state;
             const dot = document.getElementById('cam-status');
             if (dot) {
@@ -590,18 +633,32 @@ window.addEventListener('keydown', (e) => {
                 dot.style.background = c;
                 dot.style.boxShadow = '0 0 6px ' + c;
             }
-            const names = { idle: '摄像头未启动', requesting: '摄像头连接中…', live: '摄像头已连接', denied: '权限被拒',
-                            busy: '被其他页面占用', 'no-device': '未找到摄像头', ended: '摄像头已断开', error: '摄像头异常' };
-            const msg = document.getElementById('cam-msg');
-            if (msg) msg.innerText = detail ? ((names[state] || state) + '：' + detail) : (names[state] || state);
-            const btn = document.getElementById('cam-retry');
-            if (btn) btn.classList.toggle('show', state !== 'live' && state !== 'requesting');
+            applyCamMessage();
+            updateCamRetryButton();
+            updateMobileHandButton();
             refreshHint();
+        }
+
+        function setHandState(state) {
+            HAND_STATE = state;
+            window.HAND_STATE = state;
+            applyCamMessage();
+            updateCamRetryButton();
+            updateMobileHandButton();
+            refreshHint();
+        }
+
+        function showWebcamPreview() {
+            if (!STATE.cameraVisible) window.toggleCameraDisplay();
         }
 
         async function startCamera() {
             if (camStarting) return false;
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setCamState('no-device'); return false; }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                setCamState('no-device', IN_APP_BROWSER ? '请点右上角用手机浏览器打开' : '');
+                return false;
+            }
+            if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
             camStarting = true;
             try {
                 if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); camStream = null; }
@@ -622,12 +679,17 @@ window.addEventListener('keydown', (e) => {
             } catch (e) {
                 const n = (e && e.name) || '';
                 if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') {
-                    setCamState('denied', '在地址栏摄像头图标里允许');
+                    setCamState('denied', IN_APP_BROWSER ? '请用手机浏览器打开本页' : '在浏览器里允许摄像头后重试');
                 } else if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') {
                     setCamState('busy', '关掉其他占用摄像头的标签页');
-                    setTimeout(() => { if (CAM_STATE === 'busy') startCamera(); }, 4000);
+                    if (!camRetryTimer) {
+                        camRetryTimer = setTimeout(() => {
+                            camRetryTimer = null;
+                            if (CAM_STATE === 'busy') initMediaPipe();
+                        }, 4000);
+                    }
                 } else if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') {
-                    setCamState('no-device');
+                    setCamState('no-device', IN_APP_BROWSER ? '请用手机浏览器打开本页' : '');
                 } else {
                     setCamState('error', n || String(e));
                 }
@@ -639,20 +701,37 @@ window.addEventListener('keydown', (e) => {
         }
 
         async function initMediaPipe() {
-            await startCamera();
-            if (!camStream) return;
-            try {
-                const v = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
-                const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./vendor/mediapipe/hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
-                try { handLandmarker = await HandLandmarker.createFromOptions(v, opts("GPU")); }
-                catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); handLandmarker = await HandLandmarker.createFromOptions(v, opts("CPU")); }
-                predictWebcam();
-            } catch (e) { console.warn('hand model failed', e); }
+            if (handInitPromise) return handInitPromise;
+            handInitPromise = (async () => {
+                try {
+                    if (!camStream || CAM_STATE !== 'live') {
+                        const ok = await startCamera();
+                        if (!ok || !camStream) return false;
+                    }
+                    if (!handLandmarker) {
+                        setHandState('loading');
+                        const v = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
+                        const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./vendor/mediapipe/hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
+                        try { handLandmarker = await HandLandmarker.createFromOptions(v, opts("GPU")); }
+                        catch (errGPU) { console.warn('GPU delegate failed, retry CPU', errGPU); handLandmarker = await HandLandmarker.createFromOptions(v, opts("CPU")); }
+                    }
+                    if (HAND_STATE !== 'ready') setHandState('ready');
+                    if (!predictLoopRunning) { predictLoopRunning = true; predictWebcam(); }
+                    return true;
+                } catch (e) {
+                    console.warn('hand model failed', e);
+                    setHandState('error');
+                    return false;
+                } finally {
+                    handInitPromise = null;
+                }
+            })();
+            return handInitPromise;
         }
 
         (function bindCamRetry() {
             const b = document.getElementById('cam-retry');
-            if (b) b.addEventListener('click', () => { if (handLandmarker) startCamera(); else initMediaPipe(); });
+            if (b) b.addEventListener('click', () => { showWebcamPreview(); initMediaPipe(); });
         })();
 
         window.addEventListener('pagehide', () => {
@@ -798,7 +877,14 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
             bind('mb-tree', () => window.setMode('TREE'));
             bind('mb-scatter', () => window.setMode('SCATTER'));
             bind('mb-grab', () => window.triggerPhotoGrab());
-            bind('mb-cam', () => window.toggleCameraDisplay());
+            bind('mb-cam', () => {
+                if (CAM_STATE === 'live' && HAND_STATE === 'ready') {
+                    window.toggleCameraDisplay();
+                    return;
+                }
+                showWebcamPreview();
+                initMediaPipe();
+            });
             bind('mb-settings', () => { if (window.__sheet) window.__sheet(!window.__sheetOpen); });
 
             const unlock = (e) => {
