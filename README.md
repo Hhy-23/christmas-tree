@@ -3,8 +3,9 @@
 基于 [Hwescon/christmas-tree-v17.6](https://github.com/Hwescon/christmas-tree-v17.6)（v17.6.5）定制的照片圣诞树页面：
 
 - 72 张个人照片已压缩到 `media/`，由页面加载后组成圣诞树并随树旋转。
-- 背景音乐已转存为 `media/music.m4a`（实际编码为 AAC）。
+- 背景音乐已转码为 `media/music.m4a`（64 kbps AAC，约 1.7 MB）。
 - 照片与音乐不再全部塞进 HTML，页面骨架会先显示，照片边下载边出现。
+- 页面会先把整首背景音乐下载到内存再播放；加载中播放按钮显示 `⏳`，加载完成后自动开始，播放过程中不再依赖网络缓冲，手机不会断断续续。暂停、重播和音量调节仍然可用。
 - Three.js 0.160.0、MediaPipe Tasks Vision 0.10.3、手势模型与所用字体均已本地化到 `vendor/`，页面运行时不依赖 jsDelivr / Google CDN。
 - 支持小键盘 `Space` / `Z` / `X`、拖拽闪光星星、鼠标/触摸旋转、摄像头手势与照片上传管理。
 
